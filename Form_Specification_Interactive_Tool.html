@@ -358,6 +358,7 @@
                             </p>
                         </div>
 
+                        <!-- modify by kentchuang_ai 20261217: 補充下拉選單選項設定位置與格式說明 -->
                         <div class="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-2">
                             <div class="flex items-center space-x-2 font-bold text-sky-900">
                                 <i class="fa-solid fa-square-caret-down text-sky-600 text-lg"></i>
@@ -365,10 +366,12 @@
                             </div>
                             <p class="text-xs sm:text-sm text-slate-600">
                                 <strong>用途：</strong>點擊展開固定選項清單，供使用者「單選一項」。<br>
-                                <strong>常見情境：</strong>所屬廠區 (台北/新竹)、幣別 (TWD/USD)、請假假別。
+                                <strong>常見情境：</strong>所屬廠區 (台北/新竹)、幣別 (TWD/USD)、請假假別。<br>
+                                <strong>選項怎麼設定：</strong>點選元件後，於右側屬性面板的<strong>「資料來源 / 預設值 (Source)」</strong>欄位直接填入選項文字，例如 <span class="font-mono font-bold text-sky-800">台北, 新竹, 台中</span>（純文字選項）或 <span class="font-mono font-bold text-sky-800">1:良品, 2:不良品</span>（代碼:中文名稱，供需回寫代碼值時使用），多筆選項可用逗號、分號或換行分隔。
                             </p>
                         </div>
 
+                        <!-- modify by kentchuang_ai 20261217: 補充單選鈕/核取方塊選項設定位置與格式說明 -->
                         <div class="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-2">
                             <div class="flex items-center space-x-2 font-bold text-sky-900">
                                 <i class="fa-solid fa-circle-dot text-sky-600 text-lg"></i>
@@ -376,7 +379,8 @@
                             </div>
                             <p class="text-xs sm:text-sm text-slate-600">
                                 <strong>用途：</strong>直接在畫面上點選圓點 (二選一) 或方格 (可複選)。<br>
-                                <strong>常見情境：</strong>急件標記 (是/否)、通知管道 (Email / Line / SMS)。
+                                <strong>常見情境：</strong>急件標記 (是/否)、通知管道 (Email / Line / SMS)。<br>
+                                <strong>選項怎麼設定：</strong>與下拉選單相同，於右側屬性面板的<strong>「資料來源 / 預設值 (Source)」</strong>欄位填入選項（如 <span class="font-mono font-bold text-sky-800">是, 否</span> 或 <span class="font-mono font-bold text-sky-800">1:是, 0:否</span>），選取元件時畫布下方也會即時顯示此欄位填寫提示。
                             </p>
                         </div>
 
@@ -488,6 +492,11 @@
                             <div>
                                 <p class="font-bold text-slate-900">Q: 什麼是 RWD 響應式佈局？</p>
                                 <p class="text-slate-600 mt-0.5">RWD 會自動適應電腦螢幕與手機/平板尺寸，讓簽核主管在手機上也能舒適瀏覽與批核表單。</p>
+                            </div>
+                            <!-- add by kentchuang_ai 20261217: 補充下拉選單/核取方塊/單選鈕選項預設值設定說明 -->
+                            <div>
+                                <p class="font-bold text-slate-900">Q: 下拉選單、核取方塊、單選鈕的選項內容要去哪裡設定？</p>
+                                <p class="text-slate-600 mt-0.5">點選畫布上該元件後，於右側屬性面板找到<strong>「資料來源 / 預設值 (Source)」</strong>欄位，直接填入選項文字即可，支援以逗號、分號或換行分隔多筆選項，例如 <span class="font-mono font-bold text-sky-800">台北, 新竹, 台中</span>；若需同時定義代碼與顯示文字，可用 <span class="font-mono font-bold text-sky-800">代碼:中文名稱</span> 格式，例如 <span class="font-mono font-bold text-sky-800">1:良品, 2:不良品</span>。</p>
                             </div>
                         </div>
                     </div>
