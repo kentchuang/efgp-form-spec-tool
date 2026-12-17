@@ -2094,6 +2094,8 @@
         let gActiveSectionId = null;
         let gActiveCellTarget = null; // { secId, rowId, colIndex }
         let gActiveFieldId = null;
+        // add by kentchuang_ai 20261217: 新增 SubTab 分頁列樣板內「目標格」鎖定狀態，支援點選左側元件庫精準放入 SubTab 的 Rows
+        let gActiveSubCellTarget = null; // { subTabFieldId, tabItemId, tabRowId, colIndex }
         let gIsFocusPreviewMode = false; // add by kentchuang_ai 20260917: 表單放大專注預覽模式旗標
 
         // add by kentchuang_ai 20260917: 僅放大表單畫面 (隱藏側邊面板/專注預覽) 切換函式
@@ -2160,6 +2162,7 @@
         // add by kentchuang_ai 20260917: 監聽 ESC 鍵退出放大預覽模式
         // modify by kentchuang_ai 20260929: 無放大預覽時，ESC 改為取消目前選取的元件/格子
         // modify by kentchuang_ai 20261120: ESC 優先關閉目前開啟中的彈窗 (Modal)，改善鍵盤操作一致性
+        // modify by kentchuang_ai 20261217: 新增鍵盤 Delete 鍵可直接刪除畫布上選取中的元件，等同點擊右側屬性面板的垃圾桶按鈕
         window.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (!document.getElementById('sectionModal').classList.contains('hidden')) {
@@ -2170,9 +2173,18 @@
                     closeActivityModal();
                 } else if (gIsFocusPreviewMode) {
                     toggleFocusPreviewMode(false);
-                } else if (gActiveFieldId || gActiveCellTarget) {
+                } else if (gActiveFieldId || gActiveCellTarget || gActiveSubCellTarget) {
                     clearCanvasSelection();
                     renderDesignerUI();
+                }
+            } else if (e.key === 'Delete') {
+                const tTag = document.activeElement ? document.activeElement.tagName : '';
+                if (tTag === 'INPUT' || tTag === 'TEXTAREA' || tTag === 'SELECT') return;
+                if (!document.getElementById('sectionModal').classList.contains('hidden')) return;
+                if (!document.getElementById('fieldModal').classList.contains('hidden')) return;
+                if (!document.getElementById('activityModal').classList.contains('hidden')) return;
+                if (gActiveFieldId) {
+                    deleteActiveField();
                 }
             }
         });
@@ -2223,10 +2235,12 @@
 
         // add by kentchuang_ai 20260929: 取消目前選取的元件/目標格，還原右側屬性面板為未選取狀態，
         // 避免選取元件後又不慎點到其他空格時，被誤判為「搬移元件到此格」
+        // modify by kentchuang_ai 20261217: 一併重設 SubTab 分頁列樣板內的目標格鎖定狀態
         function clearCanvasSelection() {
-            if (!gActiveFieldId && !gActiveCellTarget) return;
+            if (!gActiveFieldId && !gActiveCellTarget && !gActiveSubCellTarget) return;
             gActiveFieldId = null;
             gActiveCellTarget = null;
+            gActiveSubCellTarget = null;
 
             const notice = document.getElementById('noFieldSelectedNotice');
             const form = document.getElementById('sidePropForm');
@@ -2319,7 +2333,14 @@
         }
 
         // modify by kentchuang_ai 20260916: 點選左側元件快速放入選中之格子 (支援複合開窗元件 DialogInput/DialogInputLabel/DialogInputMulti/DoubleTextBox)
+        // modify by kentchuang_ai 20261217: 若使用者已鎖定 SubTab 分頁列樣板內的目標格 (gActiveSubCellTarget)，
+        // 改為呼叫 quickPlaceComponentIntoSubTab 精準放入該分頁格子，而非放入區塊主畫面
         function quickPlaceComponent(type) {
+            if (gActiveSubCellTarget) {
+                quickPlaceComponentIntoSubTab(type);
+                return;
+            }
+
             // add by kentchuang_ai 20260929: EFGP 系統限制一張表單僅能有 1 個 Attachment 元件，避免使用者不知情重複新增
             if (type === 'Attachment' && formHasAttachment()) {
                 showToast("⚠️ EFGP 系統限制：一張表單僅能設定 1 個 Attachment (附件上傳) 元件，此表單已放置過附件元件，請勿重複新增！", 'warning');
@@ -2377,7 +2398,43 @@
                 }
             }
 
-            // 依據類型決定推薦的前綴與預設觸發事件
+            const meta = buildQuickFieldMeta(type);
+
+            const newField = {
+                id: meta.fieldId,
+                label: meta.defaultLabel,
+                name: meta.defaultLabel,
+                type: type,
+                section: targetSec.name,
+                targetRowId: targetRowId,
+                targetColIndex: targetColIndex, // 精確記錄所在欄格槽位索引 (0, 1, 2, 3)
+                trigger: meta.defaultTrigger,
+                source: '',
+                behavior: meta.defaultBehavior,
+                validation: '',
+                required: false,
+                gridColumns: type === 'Grid' ? [
+                    { id: "col1", name: "項目名稱", type: "Text", binding: "COL_NAME" },
+                    { id: "col2", name: "數量", type: "Text", binding: "COL_QTY" }
+                ] : [],
+                // modify by kentchuang_ai 20261217: 新增 SubTab 時預設帶入至少 1 個分頁列樣板 (而非空陣列)，
+                // 確保在畫布上建立後即可直接點選該分頁的列格子放入元件，不必強制先開啟編輯彈窗設定
+                subTabs: type === 'SubTab' ? [
+                    { id: "tab1", name: "分頁一", layout: "2-col", rows: [ { id: "tab1_r1", name: "第 1 列", layout: "2-col" } ] }
+                ] : [],
+                perm: { s1: "編輯", s2: "唯讀", s3: "唯讀", s4: "唯讀", s5: "唯讀", note: "" }
+            };
+
+            gFieldList.push(newField);
+            gActiveCellTarget = null; // 放置後重設目標格子
+            selectCanvasField(meta.fieldId);
+            renderDesignerUI();
+            gHasExported = false;
+        }
+
+        // add by kentchuang_ai 20261217: 依元件類型決定推薦的 ID 前綴、預設觸發時機與行為描述，
+        // 抽出供 quickPlaceComponent (放入區塊主畫面) 與 quickPlaceComponentIntoSubTab (放入 SubTab 分頁) 共用
+        function buildQuickFieldMeta(type) {
             let idPrefix = type.toLowerCase();
             let defaultTrigger = '無特定事件 (純輸入)';
             let defaultBehavior = '標準輸入元件';
@@ -2419,32 +2476,60 @@
                 count++;
             }
 
+            return { fieldId, defaultLabel, defaultTrigger, defaultBehavior };
+        }
+
+        // add by kentchuang_ai 20261217: 快速新增元件直接放入已鎖定的 SubTab 分頁列樣板格子 (gActiveSubCellTarget)
+        function quickPlaceComponentIntoSubTab(type) {
+            const target = gActiveSubCellTarget;
+            if (!target) return;
+
+            if (type === 'Attachment' && formHasAttachment()) {
+                showToast("⚠️ EFGP 系統限制：一張表單僅能設定 1 個 Attachment (附件上傳) 元件，此表單已放置過附件元件，請勿重複新增！", 'warning');
+                return;
+            }
+            if (type === 'SerialNumber' && formHasSerialNumber()) {
+                showToast("⚠️ EFGP 系統限制：一張表單僅能設定 1 個 SerialNumber (單號) 元件，此表單已存在單號元件，請勿重複新增！", 'warning');
+                return;
+            }
+
+            const subField = gFieldList.find(f => f.id === target.subTabFieldId);
+            if (!subField) {
+                gActiveSubCellTarget = null;
+                return;
+            }
+
+            triggerAutoSaveDraft();
+
+            const meta = buildQuickFieldMeta(type);
+
             const newField = {
-                id: fieldId,
-                label: defaultLabel,
-                name: defaultLabel,
+                id: meta.fieldId,
+                label: meta.defaultLabel,
+                name: meta.defaultLabel,
                 type: type,
-                section: targetSec.name,
-                targetRowId: targetRowId,
-                targetColIndex: targetColIndex, // 精確記錄所在欄格槽位索引 (0, 1, 2, 3)
-                trigger: defaultTrigger,
+                section: subField.section,
+                targetRowId: null,
+                parentTabId: subField.id,
+                targetTabItem: target.tabItemId,
+                targetTabRowId: target.tabRowId,
+                targetColIndex: target.colIndex,
+                trigger: meta.defaultTrigger,
                 source: '',
-                behavior: defaultBehavior,
+                behavior: meta.defaultBehavior,
                 validation: '',
                 required: false,
                 gridColumns: type === 'Grid' ? [
                     { id: "col1", name: "項目名稱", type: "Text", binding: "COL_NAME" },
                     { id: "col2", name: "數量", type: "Text", binding: "COL_QTY" }
                 ] : [],
-                subTabs: type === 'SubTab' ? [
-                    { id: "tab1", name: "分頁一", rows: [] }
-                ] : [],
+                subTabs: null,
                 perm: { s1: "編輯", s2: "唯讀", s3: "唯讀", s4: "唯讀", s5: "唯讀", note: "" }
             };
 
             gFieldList.push(newField);
-            gActiveCellTarget = null; // 放置後重設目標格子
-            selectCanvasField(fieldId);
+            gActiveSubCellTarget = null;
+            selectCanvasField(meta.fieldId);
             renderDesignerUI();
             gHasExported = false;
         }
@@ -2570,37 +2655,42 @@
         }
 
         // 移動元件至指定區塊/列/格
+        // modify by kentchuang_ai 20261217: 改用 captureFieldLocation/applyFieldLocation 完整覆寫定位欄位，
+        // 並清空 parentTabId/targetTabItem/targetTabRowId，避免元件原本置於 SubTab 分頁內時，
+        // 搬移至區塊主畫面格子後仍殘留舊的頁籤定位資料，導致同一元件同時出現在兩處
         function moveFieldToCell(fieldId, secId, rowId, colIdx) {
             triggerAutoSaveDraft();
             const field = gFieldList.find(f => f.id === fieldId);
             const sec = gSectionList.find(s => s.id === secId);
             if (!field || !sec) return;
 
-            // 檢查目標位置是否已有其他元件
-            const allSecFields = gFieldList.filter(f => f.section === sec.name && f.targetRowId === rowId);
+            // 檢查目標位置是否已有其他元件 (僅比對區塊主畫面格子，排除 SubTab 內的子元件)
+            const allSecFields = gFieldList.filter(f => f.section === sec.name && f.targetRowId === rowId && !f.parentTabId);
             const targetField = allSecFields.find(f => {
                 const fCol = (f.targetColIndex !== undefined && f.targetColIndex !== null) ? f.targetColIndex : allSecFields.indexOf(f);
                 return fCol === colIdx && f.id !== fieldId;
             });
 
+            const origLoc = captureFieldLocation(field);
+
             if (targetField) {
                 // 交換兩者位置 (Swap)
-                const origSec = field.section;
-                const origRow = field.targetRowId;
-                const origCol = (field.targetColIndex !== undefined && field.targetColIndex !== null) ? field.targetColIndex : 0;
-
-                targetField.section = origSec;
-                targetField.targetRowId = origRow;
-                targetField.targetColIndex = origCol;
+                applyFieldLocation(targetField, origLoc);
             }
 
             // 移動當前元件
-            field.section = sec.name;
-            field.targetRowId = rowId;
-            field.targetColIndex = colIdx;
+            applyFieldLocation(field, {
+                section: sec.name,
+                targetRowId: rowId,
+                targetColIndex: colIdx,
+                parentTabId: null,
+                targetTabItem: null,
+                targetTabRowId: null
+            });
 
             gActiveFieldId = field.id;
             gActiveCellTarget = null;
+            gActiveSubCellTarget = null;
             // modify by kentchuang_ai 20260929: 元件搬移至目標區塊後，同步鎖定該區塊為目前作用中區塊，
             // 避免後續從左側元件庫新增元件時被誤放到搬移前的舊區塊
             gActiveSectionId = sec.id;
@@ -2756,6 +2846,8 @@
         // 避免 gActiveSectionId 停留在先前的區塊，導致接下來從左側元件庫新增元件時被誤放到其他區塊
         function selectCanvasField(fieldId) {
             gActiveFieldId = fieldId;
+            gActiveCellTarget = null;
+            gActiveSubCellTarget = null;
             const field = gFieldList.find(f => f.id === fieldId);
             if (!field) return;
 
@@ -2833,28 +2925,33 @@
             // 支援變更所屬區塊、目標列與目標格
             // modify by kentchuang_ai 20260929: 比照拖放移動 (moveFieldToCell) 之交換邏輯，若目標格已被其他元件佔用則自動交換兩者位置，
             // 避免直接覆寫 targetColIndex 造成兩個元件共用同一槽位、其中一個在畫布上永遠無法顯示的碰撞問題
-            const selSec = document.getElementById('propSection').value;
-            const selRow = document.getElementById('propRow').value;
-            const selCol = document.getElementById('propCol') ? document.getElementById('propCol').value : '';
-            const newSecName = selSec || field.section;
-            const newRowId = selRow || field.targetRowId;
-            const newColIdx = (selCol !== undefined && selCol !== '') ? Number(selCol) : field.targetColIndex;
+            // modify by kentchuang_ai 20261217: 右側面板之「所屬區塊/目標列/目標格」僅能選到區塊主畫面的列，
+            // 若此元件本身是 SubTab 分頁內的子元件 (parentTabId 存在)，略過此段落以免誤判列變更而將子元件搬出頁籤；
+            // 子元件如需改放其他分頁格子，請於畫布上拖曳或點選該 SubTab 容器內的格子
+            if (!field.parentTabId) {
+                const selSec = document.getElementById('propSection').value;
+                const selRow = document.getElementById('propRow').value;
+                const selCol = document.getElementById('propCol') ? document.getElementById('propCol').value : '';
+                const newSecName = selSec || field.section;
+                const newRowId = selRow || field.targetRowId;
+                const newColIdx = (selCol !== undefined && selCol !== '') ? Number(selCol) : field.targetColIndex;
 
-            if (newSecName !== field.section || newRowId !== field.targetRowId || newColIdx !== field.targetColIndex) {
-                const destFields = gFieldList.filter(f => f.section === newSecName && f.targetRowId === newRowId && f.id !== field.id);
-                const occupant = destFields.find(f => {
-                    const fCol = (f.targetColIndex !== undefined && f.targetColIndex !== null) ? f.targetColIndex : destFields.indexOf(f);
-                    return fCol === newColIdx;
-                });
-                if (occupant) {
-                    // 目標格已被佔用，將原佔用元件交換回本元件原本的位置
-                    occupant.section = field.section;
-                    occupant.targetRowId = field.targetRowId;
-                    occupant.targetColIndex = field.targetColIndex;
+                if (newSecName !== field.section || newRowId !== field.targetRowId || newColIdx !== field.targetColIndex) {
+                    const destFields = gFieldList.filter(f => f.section === newSecName && f.targetRowId === newRowId && f.id !== field.id && !f.parentTabId);
+                    const occupant = destFields.find(f => {
+                        const fCol = (f.targetColIndex !== undefined && f.targetColIndex !== null) ? f.targetColIndex : destFields.indexOf(f);
+                        return fCol === newColIdx;
+                    });
+                    if (occupant) {
+                        // 目標格已被佔用，將原佔用元件交換回本元件原本的位置
+                        occupant.section = field.section;
+                        occupant.targetRowId = field.targetRowId;
+                        occupant.targetColIndex = field.targetColIndex;
+                    }
+                    field.section = newSecName;
+                    field.targetRowId = newRowId;
+                    field.targetColIndex = newColIdx;
                 }
-                field.section = newSecName;
-                field.targetRowId = newRowId;
-                field.targetColIndex = newColIdx;
             }
 
             // 即時更新頂部顯示資訊
@@ -2891,13 +2988,42 @@
             }
         }
 
+        // add by kentchuang_ai 20261217: 共用「刪除 SubTab 容器」時子元件去向處理，改置於該區塊主畫面第 1 列，
+        // 避免子元件僅被清空 parentTabId 卻無任何 targetRowId 而從畫布中消失不見
+        function reparentSubTabChildrenToSection(pSubTabField) {
+            const tChildren = gFieldList.filter(f => f.parentTabId === pSubTabField.id);
+            if (tChildren.length === 0) return 0;
+            const tSec = gSectionList.find(s => s.name === pSubTabField.section);
+            const tFallbackRowId = (tSec && tSec.rows && tSec.rows.length > 0) ? tSec.rows[0].id : null;
+            tChildren.forEach(f => {
+                f.parentTabId = null;
+                f.targetTabItem = null;
+                f.targetTabRowId = null;
+                f.targetRowId = tFallbackRowId;
+                f.targetColIndex = null;
+            });
+            return tChildren.length;
+        }
+
         // 刪除目前選中的元件
+        // modify by kentchuang_ai 20261217: 刪除 SubTab 前先將其內部子元件改置於區塊主畫面，避免子元件殘留失聯
         function deleteActiveField() {
             triggerAutoSaveDraft();
             if (!gActiveFieldId) return;
             const idx = gFieldList.findIndex(f => f.id === gActiveFieldId);
             if (idx === -1) return;
             const f = gFieldList[idx];
+
+            if (f.type === 'SubTab') {
+                const tChildCount = gFieldList.filter(cf => cf.parentTabId === f.id).length;
+                if (tChildCount > 0) {
+                    if (!confirm(`刪除 SubTab「${f.label}」將使其內部的 ${tChildCount} 個子元件改為置於區塊主畫面，確定要刪除嗎？`)) {
+                        return;
+                    }
+                    reparentSubTabChildrenToSection(f);
+                }
+            }
+
             if (confirm(`確定自畫布中刪除元件【${f.label}】(${f.id}) 嗎？`)) {
                 gFieldList.splice(idx, 1);
                 gActiveFieldId = null;
@@ -2913,6 +3039,7 @@
         function selectGridCell(secId, rowId, colIndex) {
             gActiveSectionId = secId;
             gActiveCellTarget = { secId, rowId, colIndex };
+            gActiveSubCellTarget = null;
             gActiveFieldId = null; // 取消個別元件選取
             
             // 右側面板提示切換
@@ -2980,6 +3107,439 @@
                 renderMatrixTable();
                 gHasExported = false;
             }
+        }
+
+        // add by kentchuang_ai 20261217: 將單一元件的畫布預覽 HTML 抽成共用函式，供「區塊主畫面格子」與
+        // 「SubTab 分頁列樣板內的格子」共同呼叫，避免兩處重複維護同一份元件類型渲染邏輯
+        function buildFieldInnerWidgetHtml(field) {
+                            let innerWidget = '';
+                            if (field.type === 'Grid') {
+                                // modify by kentchuang_ai 20260917: 視覺化展示 Grid 操作按鈕與欄位名稱預覽
+                                const actions = field.gridActions || ['add', 'edit', 'delete'];
+                                const cols = field.gridColumns || [];
+                                const colsCount = cols.length;
+                                let actionBadgesHtml = '';
+                                if (actions.length > 0) {
+                                    actionBadgesHtml = `
+                                        <div class="flex items-center space-x-1">
+                                            ${actions.includes('add') ? '<span class="px-1.5 py-0.2 bg-emerald-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-plus mr-0.5"></i>新增</span>' : ''}
+                                            ${actions.includes('edit') ? '<span class="px-1.5 py-0.2 bg-blue-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-pen mr-0.5"></i>修改</span>' : ''}
+                                            ${actions.includes('delete') ? '<span class="px-1.5 py-0.2 bg-rose-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-trash mr-0.5"></i>刪除</span>' : ''}
+                                        </div>
+                                    `;
+                                } else {
+                                    actionBadgesHtml = '<span class="text-[9px] text-slate-500 bg-slate-100 border border-slate-200 px-1 rounded">純查詢 (無操作按鈕)</span>';
+                                }
+
+                                // 欄位名稱標籤預覽 (Chips)
+                                let colChipsHtml = '';
+                                if (cols.length > 0) {
+                                    colChipsHtml = `
+                                        <div class="flex flex-wrap items-center gap-1 pt-1 border-t border-purple-200/60">
+                                            ${cols.map(c => `<span class="bg-white text-purple-950 border border-purple-300 px-1.5 py-0.5 rounded text-[10px] font-bold truncate max-w-[90px] shadow-2xs" title="${escapeHtml(c.caption)} (${escapeHtml(c.id)})">${escapeHtml(c.caption)}</span>`).join('')}
+                                        </div>
+                                    `;
+                                } else {
+                                    colChipsHtml = '<div class="text-[10px] text-slate-400 italic pt-1 border-t border-purple-200/60">尚未設定單身欄位</div>';
+                                }
+
+                                innerWidget = `
+                                    <div class="border border-purple-300 rounded bg-purple-50/60 p-2 text-xs space-y-1.5">
+                                        <div class="font-bold text-purple-900 flex justify-between items-center">
+                                            <span class="flex items-center truncate"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1.5 cursor-grab" title="按住拖曳移動"></i><i class="fa-solid fa-table mr-1 text-purple-600"></i> ${escapeHtml(field.label)}</span>
+                                            <span class="text-[10px] bg-purple-200 text-purple-900 px-1.5 py-0.2 rounded font-bold ml-1 flex-shrink-0">${colsCount} 欄</span>
+                                        </div>
+                                        <!-- modify by kentchuang_ai 20260917: 操作按鈕明確放置於單身欄位上方 -->
+                                        <div class="flex items-center justify-between pt-0.5 border-t border-purple-200/60">
+                                            <div class="text-[10px] text-purple-700 font-mono truncate">${escapeHtml(field.id)}</div>
+                                            ${actionBadgesHtml}
+                                        </div>
+                                        <!-- 單身欄位標籤清單 (位於按鈕下方) -->
+                                        ${colChipsHtml}
+                                    </div>
+                                `;
+                            } else if (field.type === 'DialogInput' || field.type === 'Dialog') {
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
+                                    </div>
+                                    <div class="flex items-center space-x-1">
+                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}</div>
+                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs flex-shrink-0">...</div>
+                                    </div>
+                                `;
+                            } else if (field.type === 'DialogInputLabel') {
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
+                                    </div>
+                                    <div class="flex items-center space-x-1">
+                                        <div class="w-1/3 min-w-[65px] h-7 bg-white border border-slate-300 rounded px-1.5 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}</div>
+                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs flex-shrink-0">...</div>
+                                        <div class="flex-1 h-7 bg-slate-50 border border-slate-200 rounded px-2 text-xs flex items-center text-slate-500 font-medium truncate">${escapeHtml(field.label || '名稱')}</div>
+                                    </div>
+                                `;
+                            } else if (field.type === 'DialogInputMulti') {
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
+                                    </div>
+                                    <div class="flex items-start space-x-1">
+                                        <div class="flex-1 h-12 bg-white border border-slate-300 rounded p-1.5 text-xs text-slate-400 font-mono overflow-hidden leading-tight">${escapeHtml(field.id)} (多筆...)</div>
+                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs mt-0.5 flex-shrink-0">...</div>
+                                    </div>
+                                `;
+                            } else if (field.type === 'DoubleTextBox') {
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                    </div>
+                                    <div class="flex items-center space-x-1.5">
+                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}_1</div>
+                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}_2</div>
+                                    </div>
+                                `;
+                            } else if (field.type === 'Dropdown') {
+                                // modify by kentchuang_ai 20260917: 動態解析選項並即時呈現在畫布上
+                                const opts = parseFieldOptions(field);
+                                const displayText = opts.length > 0 ? opts[0] + (opts.length > 1 ? ` (+${opts.length - 1})` : '') : '請選擇...';
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-sky-700 bg-sky-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '下拉'}</span>
+                                    </div>
+                                    <div class="h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center justify-between text-slate-600">
+                                        <span class="truncate font-sans">${escapeHtml(displayText)}</span>
+                                        <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 ml-1 flex-shrink-0"></i>
+                                    </div>
+                                `;
+                            } else if (field.type === 'Radio') {
+                                // modify by kentchuang_ai 20260917: 動態解析單選選項並即時呈現在畫布上
+                                const opts = parseFieldOptions(field);
+                                let radioHtml = '';
+                                if (opts.length > 0) {
+                                    radioHtml = opts.map((opt, idx) => `
+                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
+                                            <i class="${idx === 0 ? 'fa-regular fa-circle-dot text-indigo-600' : 'fa-regular fa-circle text-slate-400'} text-xs"></i>
+                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
+                                        </span>
+                                    `).join('');
+                                } else {
+                                    radioHtml = `
+                                        <i class="fa-regular fa-circle-dot text-indigo-600"></i><span class="mr-2">選項一</span>
+                                        <i class="fa-regular fa-circle text-slate-400"></i><span>選項二</span>
+                                    `;
+                                }
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-indigo-700 bg-indigo-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '單選'}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center text-xs py-1 min-h-[28px]">
+                                        ${radioHtml}
+                                    </div>
+                                `;
+                            } else if (field.type === 'Checkbox') {
+                                // modify by kentchuang_ai 20260917: 動態解析核取方塊選項並即時呈現在畫布上
+                                const opts = parseFieldOptions(field);
+                                let checkHtml = '';
+                                if (opts.length > 0) {
+                                    checkHtml = opts.map((opt, idx) => `
+                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
+                                            <i class="${idx === 0 ? 'fa-regular fa-square-check text-indigo-600' : 'fa-regular fa-square text-slate-400'} text-xs"></i>
+                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
+                                        </span>
+                                    `).join('');
+                                } else {
+                                    checkHtml = `
+                                        <i class="fa-regular fa-square-check text-indigo-600"></i><span>啟用勾選</span>
+                                    `;
+                                }
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-teal-700 bg-teal-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '核取'}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center text-xs py-1 min-h-[28px]">
+                                        ${checkHtml}
+                                    </div>
+                                `;
+                            } else if (field.type === 'Button') {
+                                innerWidget = `
+                                    <div class="h-7 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-bold flex items-center justify-center shadow-sm">
+                                        <i class="fa-solid fa-grip-vertical text-slate-400 mr-1.5 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}
+                                    </div>
+                                `;
+                            } else if (field.type === 'Attachment') {
+                                // add by kentchuang_ai 20260929: EFGP 附件元件實際呈現為一個「上傳按鈕」，非文字輸入框，畫布預覽比照 Button 樣式呈現
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
+                                    </div>
+                                    <div class="h-7 bg-amber-500 hover:bg-amber-400 text-slate-900 rounded text-xs font-bold flex items-center justify-center shadow-sm space-x-1.5">
+                                        <i class="fa-solid fa-paperclip"></i>
+                                        <span class="truncate">${escapeHtml(field.label || '上傳附件')}</span>
+                                    </div>
+                                `;
+                            } else if (field.type === 'TextArea' || field.type === 'Textarea') {
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                    </div>
+                                    <div class="h-12 bg-slate-50 border border-slate-300 rounded p-1 text-[11px] text-slate-400">多行文字輸入...</div>
+                                `;
+                            } else {
+                                // modify by kentchuang_ai 20260929: 方框內預覽改帶入「資料來源/預設值 (Source)」設定值，避免與旁邊已顯示的元件代號重複
+                                const srcVal = (field.source || '').trim();
+                                const previewText = srcVal ? escapeHtml(srcVal) : '(未設定預設值)';
+                                innerWidget = `
+                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
+                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
+                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
+                                    </div>
+                                    <div class="h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center ${srcVal ? 'text-slate-600' : 'text-slate-300 italic'} font-mono truncate">${previewText}</div>
+                                `;
+                            }
+            return innerWidget;
+        }
+
+        // add by kentchuang_ai 20261217: 依列樣板代號取得 Bootstrap 12 格內各欄格的 col-span 設定，
+        // 供「區塊主畫面」與「SubTab 分頁列樣板」共用同一套版面換算規則
+        function getRowColSpanConfig(layout) {
+            if (layout === '1-col') return [12];
+            if (layout === '2-col') return [6, 6];
+            if (layout === '3-col') return [4, 4, 4];
+            if (layout === '4-col') return [3, 3, 3, 3];
+            if (layout === '1-2') return [4, 8];
+            if (layout === '2-1') return [8, 4];
+            if (layout === '1-2-1') return [3, 6, 3];
+            return [3, 3, 3, 3];
+        }
+
+        // add by kentchuang_ai 20261217: 繪製 SubTab 容器於畫布上的完整互動式預覽 (分頁頁籤列 + 各分頁內多列樣板格子)，
+        // 取代先前僅顯示通用「(未設定預設值)」佔位框、無法呈現新增分頁與其內部元件的問題
+        function buildSubTabCanvasWidgetHtml(field) {
+            const tabs = (field.subTabs && field.subTabs.length > 0) ? field.subTabs : [ { id: 'tab1', name: '分頁一', rows: [] } ];
+
+            let activeTabId = gActiveSubTabItemMap[field.id];
+            if (!activeTabId || !tabs.some(t => t.id === activeTabId)) {
+                activeTabId = tabs[0].id;
+                gActiveSubTabItemMap[field.id] = activeTabId;
+            }
+            const activeTab = tabs.find(t => t.id === activeTabId);
+            const tabRows = (activeTab.rows && activeTab.rows.length > 0) ? activeTab.rows : [ { id: `${activeTab.id}_r1`, name: '第 1 列', layout: activeTab.layout || '2-col' } ];
+
+            const tabBarHtml = tabs.map(t => {
+                const isActiveTab = t.id === activeTabId;
+                return `
+                    <button type="button"
+                        onclick="event.stopPropagation(); setActiveSubTabItem('${escapeHtml(field.id)}', '${escapeHtml(t.id)}')"
+                        class="px-2.5 py-1 text-[11px] font-bold rounded-t-md border border-b-0 transition ${isActiveTab ? 'bg-white border-indigo-400 text-indigo-700' : 'bg-indigo-100 border-indigo-200 text-indigo-500 hover:bg-indigo-50'}">
+                        ${escapeHtml(t.name)}
+                    </button>
+                `;
+            }).join('');
+
+            const rowsHtml = tabRows.map(tRow => {
+                const colConfig = getRowColSpanConfig(tRow.layout);
+                const rowFieldsInTab = gFieldList.filter(f => f.parentTabId === field.id && f.targetTabItem === activeTabId && f.targetTabRowId === tRow.id);
+
+                const cellsHtml = colConfig.map((span, colIdx) => {
+                    const cf = rowFieldsInTab.find(f => {
+                        const fCol = (f.targetColIndex !== undefined && f.targetColIndex !== null) ? f.targetColIndex : rowFieldsInTab.indexOf(f);
+                        return fCol === colIdx;
+                    });
+
+                    if (cf) {
+                        const isSel = cf.id === gActiveFieldId;
+                        return `
+                            <div class="col-span-${span} rounded-lg p-1.5 border transition cursor-grab ${isSel ? 'border-2 border-dashed border-indigo-600 bg-indigo-50/80 ring-2 ring-indigo-300' : 'border-slate-300 bg-white hover:border-indigo-400 hover:shadow'}"
+                                draggable="true"
+                                ondragstart="event.stopPropagation(); onFieldDragStart(event, '${escapeHtml(cf.id)}')"
+                                ondragover="onCellDragOver(event)"
+                                ondragleave="onCellDragLeave(event)"
+                                ondrop="onSubTabCellDrop(event, '${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})"
+                                onclick="event.stopPropagation(); selectCanvasField('${escapeHtml(cf.id)}')">
+                                ${buildFieldInnerWidgetHtml(cf)}
+                            </div>
+                        `;
+                    }
+
+                    const isActiveSlot = gActiveSubCellTarget &&
+                        gActiveSubCellTarget.subTabFieldId === field.id &&
+                        gActiveSubCellTarget.tabItemId === activeTabId &&
+                        gActiveSubCellTarget.tabRowId === tRow.id &&
+                        gActiveSubCellTarget.colIndex === colIdx;
+
+                    if (isActiveSlot) {
+                        return `
+                            <div class="col-span-${span} min-h-[46px] border-2 border-dashed border-red-500 bg-red-50/70 rounded-lg flex flex-col items-center justify-center text-[11px] font-bold text-red-600 ring-2 ring-red-400"
+                                ondragover="onCellDragOver(event)" ondragleave="onCellDragLeave(event)"
+                                ondrop="onSubTabCellDrop(event, '${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})">
+                                <span>目標第 ${colIdx + 1} 格</span>
+                                <span class="text-[9px] font-normal">👈 請點選左側元件放入</span>
+                            </div>
+                        `;
+                    }
+
+                    if (gActiveFieldId) {
+                        return `
+                            <div class="col-span-${span} min-h-[46px] border-2 border-dashed border-indigo-400 bg-indigo-50/50 hover:bg-indigo-100 hover:border-indigo-600 rounded-lg flex flex-col items-center justify-center text-[11px] font-bold text-indigo-800 cursor-pointer"
+                                ondragover="onCellDragOver(event)" ondragleave="onCellDragLeave(event)"
+                                ondrop="onSubTabCellDrop(event, '${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})"
+                                onclick="event.stopPropagation(); moveFieldToSubTabCell(gActiveFieldId, '${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})">
+                                <span>點此移至第 ${colIdx + 1} 格</span>
+                            </div>
+                        `;
+                    }
+
+                    return `
+                        <div class="col-span-${span} min-h-[46px] border-2 border-dashed border-amber-300 hover:border-amber-500 hover:bg-amber-50/50 rounded-lg flex items-center justify-center text-[10px] font-bold text-amber-500 cursor-pointer"
+                            ondragover="onCellDragOver(event)" ondragleave="onCellDragLeave(event)"
+                            ondrop="onSubTabCellDrop(event, '${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})"
+                            onclick="event.stopPropagation(); selectSubTabGridCell('${escapeHtml(field.id)}', '${escapeHtml(activeTabId)}', '${escapeHtml(tRow.id)}', ${colIdx})">
+                            <i class="fa-solid fa-plus mr-1"></i>第 ${colIdx + 1} 格
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="pt-1.5">
+                        <div class="text-[10px] font-bold text-amber-700 mb-1 flex items-center"><i class="fa-solid fa-grip-lines mr-1"></i>${escapeHtml(tRow.name)} 【${getLayoutName(tRow.layout)}】</div>
+                        <div class="grid grid-cols-12 gap-1.5">${cellsHtml}</div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-1.5">
+                    <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i><i class="fa-solid fa-folder-tree text-indigo-600 mr-1"></i>${escapeHtml(field.label)}</span>
+                    <span class="text-[10px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded font-bold ml-1 flex-shrink-0">${tabs.length} 分頁</span>
+                </div>
+                <div class="bg-indigo-50/40 border border-indigo-200 rounded-lg p-2">
+                    <div class="flex items-center flex-wrap gap-1 border-b border-indigo-200 pb-0">${tabBarHtml}</div>
+                    <div class="pt-1">${rowsHtml}</div>
+                </div>
+            `;
+        }
+
+        // add by kentchuang_ai 20261217: 切換 SubTab 於畫布上目前顯示中的分頁 (僅影響畫布顯示狀態，不異動資料)
+        function setActiveSubTabItem(fieldId, tabItemId) {
+            gActiveSubTabItemMap[fieldId] = tabItemId;
+            renderDesignerUI();
+        }
+
+        // add by kentchuang_ai 20261217: 點選 SubTab 分頁列樣板內的空格子，鎖定為目標格，
+        // 供使用者接著點擊左側元件庫精準放入該分頁的指定格子 (比照 selectGridCell 之互動模式)
+        function selectSubTabGridCell(subTabFieldId, tabItemId, tabRowId, colIndex) {
+            gActiveSubCellTarget = { subTabFieldId, tabItemId, tabRowId, colIndex };
+            gActiveCellTarget = null;
+            gActiveFieldId = null;
+
+            const notice = document.getElementById('noFieldSelectedNotice');
+            const form = document.getElementById('sidePropForm');
+            if (form) form.classList.add('hidden');
+            if (notice) {
+                notice.classList.remove('hidden');
+                notice.innerHTML = `
+                    <div class="text-center p-4">
+                        <div class="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3 ring-4 ring-red-50">
+                            <i class="fa-solid fa-crosshairs text-xl animate-pulse"></i>
+                        </div>
+                        <h4 class="font-black text-slate-800 text-sm">已鎖定 SubTab 分頁內的目標欄格</h4>
+                        <p class="text-xs text-slate-500 mt-1">
+                            已選取 <span class="font-bold text-red-600 text-sm">第 ${colIndex + 1} 格</span>
+                        </p>
+                        <div class="mt-3 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs p-2.5 rounded text-left leading-relaxed shadow-sm">
+                            <i class="fa-solid fa-arrow-left mr-1 text-indigo-500"></i> 請直接點擊<strong>左側元件庫</strong>中的任何元件，即可精準放入此 SubTab 分頁格子！
+                        </div>
+                    </div>
+                `;
+            }
+            renderDesignerUI();
+        }
+
+        // add by kentchuang_ai 20261217: 擷取 / 套用元件目前所在位置 (區塊主畫面格子 或 SubTab 分頁格子)，
+        // 供搬移/互換元件位置時，可完整覆寫目標型態的所有定位欄位，避免殘留另一種型態的舊定位資料
+        function captureFieldLocation(field) {
+            return {
+                section: field.section,
+                targetRowId: field.targetRowId !== undefined ? field.targetRowId : null,
+                targetColIndex: field.targetColIndex !== undefined ? field.targetColIndex : null,
+                parentTabId: field.parentTabId || null,
+                targetTabItem: field.targetTabItem || null,
+                targetTabRowId: field.targetTabRowId || null
+            };
+        }
+
+        function applyFieldLocation(field, loc) {
+            field.section = loc.section;
+            field.targetRowId = loc.targetRowId;
+            field.targetColIndex = loc.targetColIndex;
+            field.parentTabId = loc.parentTabId;
+            field.targetTabItem = loc.targetTabItem;
+            field.targetTabRowId = loc.targetTabRowId;
+        }
+
+        // add by kentchuang_ai 20261217: 移動元件至 SubTab 指定分頁列樣板格子 (若目標格已被佔用則與原佔用元件互換位置)
+        function moveFieldToSubTabCell(fieldId, subTabFieldId, tabItemId, tabRowId, colIdx) {
+            triggerAutoSaveDraft();
+            const field = gFieldList.find(f => f.id === fieldId);
+            const subField = gFieldList.find(f => f.id === subTabFieldId);
+            if (!field || !subField || field.id === subTabFieldId) return;
+
+            const occupants = gFieldList.filter(f => f.parentTabId === subTabFieldId && f.targetTabItem === tabItemId && f.targetTabRowId === tabRowId && f.id !== fieldId);
+            const targetField = occupants.find(f => {
+                const fCol = (f.targetColIndex !== undefined && f.targetColIndex !== null) ? f.targetColIndex : occupants.indexOf(f);
+                return fCol === colIdx;
+            });
+
+            const origLoc = captureFieldLocation(field);
+            if (targetField) {
+                applyFieldLocation(targetField, origLoc);
+            }
+
+            applyFieldLocation(field, {
+                section: subField.section,
+                targetRowId: null,
+                targetColIndex: colIdx,
+                parentTabId: subTabFieldId,
+                targetTabItem: tabItemId,
+                targetTabRowId: tabRowId
+            });
+
+            gActiveFieldId = field.id;
+            gActiveCellTarget = null;
+            gActiveSubCellTarget = null;
+            const ownerSec = gSectionList.find(s => s.name === subField.section);
+            if (ownerSec) gActiveSectionId = ownerSec.id;
+
+            const curOpenFieldId = document.getElementById('propFieldId').value;
+            if (curOpenFieldId === field.id) {
+                updatePropSectionAndRows(field.section, field.targetRowId, field.targetColIndex);
+            }
+
+            renderDesignerUI();
+            renderMatrixTable();
+            gHasExported = false;
+        }
+
+        // add by kentchuang_ai 20261217: 拖曳元件放開至 SubTab 分頁格子時的接收處理
+        function onSubTabCellDrop(e, subTabFieldId, tabItemId, tabRowId, colIdx) {
+            e.preventDefault();
+            e.stopPropagation();
+            const cell = e.currentTarget;
+            if (cell) {
+                cell.classList.remove('ring-2', 'ring-indigo-500', 'bg-indigo-100/70');
+            }
+            const fieldId = gDraggedFieldId || e.dataTransfer.getData('text/plain');
+            if (!fieldId) return;
+            moveFieldToSubTabCell(fieldId, subTabFieldId, tabItemId, tabRowId, colIdx);
+            gDraggedFieldId = null;
         }
 
         // 核心：繪製仿原生 EFGP 表單設計師畫布
@@ -3189,197 +3749,13 @@
                                 selectCanvasField(field.id);
                             };
 
+                            // modify by kentchuang_ai 20261217: 元件類型渲染邏輯改呼叫共用函式 buildFieldInnerWidgetHtml，
+                            // SubTab 容器則改呼叫 buildSubTabCanvasWidgetHtml 繪製可互動的分頁頁籤與列樣板格子 (取代原本的通用佔位框)
                             let innerWidget = '';
-                            if (field.type === 'Grid') {
-                                // modify by kentchuang_ai 20260917: 視覺化展示 Grid 操作按鈕與欄位名稱預覽
-                                const actions = field.gridActions || ['add', 'edit', 'delete'];
-                                const cols = field.gridColumns || [];
-                                const colsCount = cols.length;
-                                let actionBadgesHtml = '';
-                                if (actions.length > 0) {
-                                    actionBadgesHtml = `
-                                        <div class="flex items-center space-x-1">
-                                            ${actions.includes('add') ? '<span class="px-1.5 py-0.2 bg-emerald-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-plus mr-0.5"></i>新增</span>' : ''}
-                                            ${actions.includes('edit') ? '<span class="px-1.5 py-0.2 bg-blue-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-pen mr-0.5"></i>修改</span>' : ''}
-                                            ${actions.includes('delete') ? '<span class="px-1.5 py-0.2 bg-rose-600 text-white rounded text-[9px] font-bold shadow-2xs"><i class="fa-solid fa-trash mr-0.5"></i>刪除</span>' : ''}
-                                        </div>
-                                    `;
-                                } else {
-                                    actionBadgesHtml = '<span class="text-[9px] text-slate-500 bg-slate-100 border border-slate-200 px-1 rounded">純查詢 (無操作按鈕)</span>';
-                                }
-
-                                // 欄位名稱標籤預覽 (Chips)
-                                let colChipsHtml = '';
-                                if (cols.length > 0) {
-                                    colChipsHtml = `
-                                        <div class="flex flex-wrap items-center gap-1 pt-1 border-t border-purple-200/60">
-                                            ${cols.map(c => `<span class="bg-white text-purple-950 border border-purple-300 px-1.5 py-0.5 rounded text-[10px] font-bold truncate max-w-[90px] shadow-2xs" title="${escapeHtml(c.caption)} (${escapeHtml(c.id)})">${escapeHtml(c.caption)}</span>`).join('')}
-                                        </div>
-                                    `;
-                                } else {
-                                    colChipsHtml = '<div class="text-[10px] text-slate-400 italic pt-1 border-t border-purple-200/60">尚未設定單身欄位</div>';
-                                }
-
-                                innerWidget = `
-                                    <div class="border border-purple-300 rounded bg-purple-50/60 p-2 text-xs space-y-1.5">
-                                        <div class="font-bold text-purple-900 flex justify-between items-center">
-                                            <span class="flex items-center truncate"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1.5 cursor-grab" title="按住拖曳移動"></i><i class="fa-solid fa-table mr-1 text-purple-600"></i> ${escapeHtml(field.label)}</span>
-                                            <span class="text-[10px] bg-purple-200 text-purple-900 px-1.5 py-0.2 rounded font-bold ml-1 flex-shrink-0">${colsCount} 欄</span>
-                                        </div>
-                                        <!-- modify by kentchuang_ai 20260917: 操作按鈕明確放置於單身欄位上方 -->
-                                        <div class="flex items-center justify-between pt-0.5 border-t border-purple-200/60">
-                                            <div class="text-[10px] text-purple-700 font-mono truncate">${escapeHtml(field.id)}</div>
-                                            ${actionBadgesHtml}
-                                        </div>
-                                        <!-- 單身欄位標籤清單 (位於按鈕下方) -->
-                                        ${colChipsHtml}
-                                    </div>
-                                `;
-                            } else if (field.type === 'DialogInput' || field.type === 'Dialog') {
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
-                                    </div>
-                                    <div class="flex items-center space-x-1">
-                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}</div>
-                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs flex-shrink-0">...</div>
-                                    </div>
-                                `;
-                            } else if (field.type === 'DialogInputLabel') {
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
-                                    </div>
-                                    <div class="flex items-center space-x-1">
-                                        <div class="w-1/3 min-w-[65px] h-7 bg-white border border-slate-300 rounded px-1.5 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}</div>
-                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs flex-shrink-0">...</div>
-                                        <div class="flex-1 h-7 bg-slate-50 border border-slate-200 rounded px-2 text-xs flex items-center text-slate-500 font-medium truncate">${escapeHtml(field.label || '名稱')}</div>
-                                    </div>
-                                `;
-                            } else if (field.type === 'DialogInputMulti') {
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
-                                    </div>
-                                    <div class="flex items-start space-x-1">
-                                        <div class="flex-1 h-12 bg-white border border-slate-300 rounded p-1.5 text-xs text-slate-400 font-mono overflow-hidden leading-tight">${escapeHtml(field.id)} (多筆...)</div>
-                                        <div class="w-7 h-7 bg-[#424f63] hover:bg-slate-800 text-white rounded flex items-center justify-center text-xs font-bold shadow-xs mt-0.5 flex-shrink-0">...</div>
-                                    </div>
-                                `;
-                            } else if (field.type === 'DoubleTextBox') {
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                    </div>
-                                    <div class="flex items-center space-x-1.5">
-                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}_1</div>
-                                        <div class="flex-1 h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center text-slate-400 font-mono truncate">${escapeHtml(field.id)}_2</div>
-                                    </div>
-                                `;
-                            } else if (field.type === 'Dropdown') {
-                                // modify by kentchuang_ai 20260917: 動態解析選項並即時呈現在畫布上
-                                const opts = parseFieldOptions(field);
-                                const displayText = opts.length > 0 ? opts[0] + (opts.length > 1 ? ` (+${opts.length - 1})` : '') : '請選擇...';
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-sky-700 bg-sky-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '下拉'}</span>
-                                    </div>
-                                    <div class="h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center justify-between text-slate-600">
-                                        <span class="truncate font-sans">${escapeHtml(displayText)}</span>
-                                        <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 ml-1 flex-shrink-0"></i>
-                                    </div>
-                                `;
-                            } else if (field.type === 'Radio') {
-                                // modify by kentchuang_ai 20260917: 動態解析單選選項並即時呈現在畫布上
-                                const opts = parseFieldOptions(field);
-                                let radioHtml = '';
-                                if (opts.length > 0) {
-                                    radioHtml = opts.map((opt, idx) => `
-                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
-                                            <i class="${idx === 0 ? 'fa-regular fa-circle-dot text-indigo-600' : 'fa-regular fa-circle text-slate-400'} text-xs"></i>
-                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
-                                        </span>
-                                    `).join('');
-                                } else {
-                                    radioHtml = `
-                                        <i class="fa-regular fa-circle-dot text-indigo-600"></i><span class="mr-2">選項一</span>
-                                        <i class="fa-regular fa-circle text-slate-400"></i><span>選項二</span>
-                                    `;
-                                }
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-indigo-700 bg-indigo-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '單選'}</span>
-                                    </div>
-                                    <div class="flex flex-wrap items-center text-xs py-1 min-h-[28px]">
-                                        ${radioHtml}
-                                    </div>
-                                `;
-                            } else if (field.type === 'Checkbox') {
-                                // modify by kentchuang_ai 20260917: 動態解析核取方塊選項並即時呈現在畫布上
-                                const opts = parseFieldOptions(field);
-                                let checkHtml = '';
-                                if (opts.length > 0) {
-                                    checkHtml = opts.map((opt, idx) => `
-                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
-                                            <i class="${idx === 0 ? 'fa-regular fa-square-check text-indigo-600' : 'fa-regular fa-square text-slate-400'} text-xs"></i>
-                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
-                                        </span>
-                                    `).join('');
-                                } else {
-                                    checkHtml = `
-                                        <i class="fa-regular fa-square-check text-indigo-600"></i><span>啟用勾選</span>
-                                    `;
-                                }
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-teal-700 bg-teal-50 px-1 rounded font-medium">${opts.length > 0 ? opts.length + ' 個選項' : '核取'}</span>
-                                    </div>
-                                    <div class="flex flex-wrap items-center text-xs py-1 min-h-[28px]">
-                                        ${checkHtml}
-                                    </div>
-                                `;
-                            } else if (field.type === 'Button') {
-                                innerWidget = `
-                                    <div class="h-7 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-bold flex items-center justify-center shadow-sm">
-                                        <i class="fa-solid fa-grip-vertical text-slate-400 mr-1.5 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}
-                                    </div>
-                                `;
-                            } else if (field.type === 'Attachment') {
-                                // add by kentchuang_ai 20260929: EFGP 附件元件實際呈現為一個「上傳按鈕」，非文字輸入框，畫布預覽比照 Button 樣式呈現
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
-                                    </div>
-                                    <div class="h-7 bg-amber-500 hover:bg-amber-400 text-slate-900 rounded text-xs font-bold flex items-center justify-center shadow-sm space-x-1.5">
-                                        <i class="fa-solid fa-paperclip"></i>
-                                        <span class="truncate">${escapeHtml(field.label || '上傳附件')}</span>
-                                    </div>
-                                `;
-                            } else if (field.type === 'TextArea' || field.type === 'Textarea') {
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                    </div>
-                                    <div class="h-12 bg-slate-50 border border-slate-300 rounded p-1 text-[11px] text-slate-400">多行文字輸入...</div>
-                                `;
+                            if (field.type === 'SubTab') {
+                                innerWidget = buildSubTabCanvasWidgetHtml(field);
                             } else {
-                                // modify by kentchuang_ai 20260929: 方框內預覽改帶入「資料來源/預設值 (Source)」設定值，避免與旁邊已顯示的元件代號重複
-                                const srcVal = (field.source || '').trim();
-                                const previewText = srcVal ? escapeHtml(srcVal) : '(未設定預設值)';
-                                innerWidget = `
-                                    <div class="flex items-center justify-between text-xs font-bold text-slate-800 mb-0.5">
-                                        <span class="truncate flex items-center"><i class="fa-solid fa-grip-vertical text-slate-400 mr-1 cursor-grab" title="按住拖曳移動"></i>${escapeHtml(field.label)}</span>
-                                        <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(field.id)}</span>
-                                    </div>
-                                    <div class="h-7 bg-white border border-slate-300 rounded px-2 text-xs flex items-center ${srcVal ? 'text-slate-600' : 'text-slate-300 italic'} font-mono truncate">${previewText}</div>
-                                `;
+                                innerWidget = buildFieldInnerWidgetHtml(field);
                             }
 
                             cellElem.innerHTML = innerWidget;
@@ -4243,9 +4619,13 @@
             }
             clearFieldError('modalId');
 
+            // modify by kentchuang_ai 20261217: 當元件已選擇置於 SubTab 分頁列樣板 (parentTabId) 時，
+            // 不可再同時保留區塊主畫面的 targetRowId，避免同一元件同時出現在主畫面與頁籤內兩處
+            const newItemTargetRowId = parentTabId ? null : document.getElementById('modalTargetRow').value;
+
             const newItem = {
                 section: document.getElementById('modalSection').value,
-                targetRowId: document.getElementById('modalTargetRow').value,
+                targetRowId: newItemTargetRowId,
                 label: document.getElementById('modalLabel').value,
                 id: autoId,
                 type: type,
@@ -4281,20 +4661,18 @@
         }
 
         // 刪除欄位
+        // modify by kentchuang_ai 20261217: 改用共用函式 reparentSubTabChildrenToSection，確保子元件同時取得 targetRowId 後備值，避免從畫布消失
         function deleteFieldItem(index) {
             triggerAutoSaveDraft();
             const item = gFieldList[index];
 
             if (item.type === 'SubTab') {
-                const childFields = gFieldList.filter(f => f.parentTabId === item.id);
-                if (childFields.length > 0) {
-                    if (!confirm(`刪除 SubTab「${item.label}」將使其內部的 ${childFields.length} 個子元件改為置於區塊主畫面，確定要刪除嗎？`)) {
+                const childCount = gFieldList.filter(f => f.parentTabId === item.id).length;
+                if (childCount > 0) {
+                    if (!confirm(`刪除 SubTab「${item.label}」將使其內部的 ${childCount} 個子元件改為置於區塊主畫面，確定要刪除嗎？`)) {
                         return;
                     }
-                    childFields.forEach(f => {
-                        f.parentTabId = null;
-                        f.targetTabItem = null;
-                    });
+                    reparentSubTabChildrenToSection(item);
                 }
             }
 

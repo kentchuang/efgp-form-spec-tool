@@ -30,12 +30,12 @@
 ## 🌟 核心功能特色 (Key Features)
 
 ### 1. 🚀 零環境相依・企業級資安與完整性 (Zero Dependency & Enterprise Security)
-- **單一 HTML 檔案**：純前端單檔架構（5,700+ 行純 HTML5/Vanilla JS），不需安裝 Node.js、Python 或架設任何後端資料庫。
+- **單一 HTML 檔案**：純前端單檔架構（6,100+ 行純 HTML5/Vanilla JS），不需安裝 Node.js、Python 或架設任何後端資料庫。
 - **雙擊即可開始**：只要有現代瀏覽器（Chrome, Edge, Firefox, Safari），下載後直接開啟即可設計。
 - **100% 離線純前端運作**：所有規格資料僅儲存於瀏覽器本機 `localStorage`，無任何後端伺服器連線或資料外洩風險。
 - **通過 Claude Code Security Review 資安審查**：
   - 全面防堵 DOM-based 跨站腳本攻擊 ([CWE-79](https://cwe.mitre.org/data/definitions/79.html))，所有畫布列標題、下拉選單、SubTab、Grid 欄位與屬性面板均導入嚴格 `escapeHtml()` 跳脫機制。
-  - **程式完整性保證**：HTML 106 個 DOM ID 與 JS 腳本 87 處元素參照 100% 吻合，112 個核心函式與 133 處行內事件精確綁定，無任何懸空指標或未定義元素。
+  - **程式完整性保證**：HTML 106 個 DOM ID 與 JS 腳本 87 處元素參照 100% 吻合，124 個核心函式與 137 處行內事件精確綁定，無任何懸空指標或未定義元素。
 
 ### 2. 🎨 專注現代 RWD 響應式排版與流暢互動 (Visual RWD Designer & Fluid UX)
 - **Bootstrap 12 格線體系**：支援單欄 (100%)、等寬雙欄 (50:50)、比例雙欄 (40:60 / 60:40 / 30:70 / 70:30)、三欄與四欄等多元響應式佈局。
@@ -50,6 +50,8 @@
   - **Attachment / SerialNumber 單表限量防呆**：附件與流水號元件具備單張表單限量新增檢查與按鈕狀態自動同步。
   - **代號彈性選填**：表單代號與欄位代號支援選填並自動產生，降低訪談初期的填寫負擔。
   - **非阻斷式提示與行內驗證 (Toast & Inline Validation)**：以浮動 Toast 提示取代原生 `alert()`，區塊名稱／欄位代號／關卡名稱重複等防呆訊息不再中斷編輯節奏；三大設定視窗（區塊／元件／簽核關卡）支援 `ESC` 鍵與點擊背景遮罩關閉，並補強 `role="dialog"` 等鍵盤與螢幕報讀器無障礙屬性。
+  - **SubTab 分頁容器所見即所得編輯**：畫布上直接呈現可互動的分頁頁籤列與各分頁列樣板格子——點擊頁籤即時切換顯示、點選空格由元件庫精準放入、亦支援拖放或點擊搬移既有元件至任一分頁格子，新增分頁與列樣板後立即可見、立即可用。
+  - **鍵盤 `Delete` 鍵快速刪除**：選取畫布元件後，除可點擊屬性面板垃圾桶按鈕，亦可直接按下鍵盤 `Delete` 鍵刪除（輸入框／下拉選單聚焦中或任一設定視窗開啟中則不觸發，避免誤刪）。
 
 ### 3. 🛡️ 獨家「智慧槽位防碰撞與自動修復引擎」(Collision Protection & Auto-Healing)
 針對大型複雜表單最易發生的「元件神秘消失」痛點，內建全方位防碰撞與資料修復機制：
@@ -57,6 +59,7 @@
 - **匯入自動修復 (`repairFieldColumnCollisions`)**：匯入舊版 JSON 或 `.form` XML 時，自動掃描每一列；若發現槽位碰撞或元件數量超出樣板欄數上限（例如 4 欄式樣板容納 5 個元件），自動遞補至同列空槽或動態新增延伸列安置，確保匯入時資料零遺失。
 - **精準空位搜尋 (`getRowColCount`)**：新增元件時依據樣板實際可容納容量搜尋空位，額滿時自動於同區塊開闢新列安置，從根本杜絕指派超出可視範圍之無效槽位。
 - **列刪除元件保護 (`deleteRowInDesigner`)**：刪除某一列時，自動將該列元件安全轉移至鄰近列空槽或新列，杜絕元件成為無效列參照之「孤兒資料」。
+- **SubTab 刪除子元件保護 (`reparentSubTabChildrenToSection`)**：刪除 SubTab 頁籤容器時，其內部子元件自動安全轉移至所屬區塊主畫面第 1 列，不再因父層頁籤消失而變成孤兒資料。
 
 ### 4. ⚖️ 創新的「區塊權限矩陣」(Block-Based Permission Matrix)
 - **區塊自動連動關卡**：預設為「申請填單」關卡；畫布中每新增一個業務區塊（如：審查意見、主管覆核），系統自動動態增列對應關卡。
@@ -108,7 +111,7 @@ flowchart LR
 
 ## 🛠️ 技術架構與資安規範 (Architecture & Security)
 
-- **核心技術**：純 HTML5 + Vanilla JavaScript (ES6+)，單一獨立 HTML 檔案（5,700+ 行代碼）。
+- **核心技術**：純 HTML5 + Vanilla JavaScript (ES6+)，單一獨立 HTML 檔案（6,100+ 行代碼）。
 - **樣式與圖示**：[Tailwind CSS (CDN)](https://tailwindcss.com/) + [FontAwesome 6 (CDN)](https://fontawesome.com/)。
 - **資料儲存**：瀏覽器客戶端記憶體 + `window.localStorage`（100% 離線純前端，零後端相依）。
 - **資安防護**：通過 Claude Code Security Review 資安審核，全輸出 `escapeHtml()` 處理，徹底杜絕 DOM-based XSS (CWE-79)。
@@ -128,13 +131,6 @@ flowchart LR
    ```
 2. 在檔案總管中直接雙擊開啟 `Form_Specification_Interactive_Tool.html`（或 `index.html`）。
 3. 開始規劃您的電子表單規格！
-
----
-
-## 🔗 相關文件 (Related Documentation)
-
-- [💻 EFGP 專案客製開發規範與原則 (.agents/AGENTS.md)](../.agents/AGENTS.md)
-- [📐 EFGP RWD 表單 JS 設計規範指南 (.agents/skills/efgp_rwd_form_js/SKILL.md)](../.agents/skills/efgp_rwd_form_js/SKILL.md)
 
 ---
 
