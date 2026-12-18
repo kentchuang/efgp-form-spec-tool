@@ -1252,6 +1252,46 @@
                     </div>
                 </div>
 
+                <!-- 單選鈕 / 核取方塊選項清單設定區塊 (支援設為預設與最後一項額外輸入框) -->
+                <!-- add by kentchuang_ai 20261218: 新增 Radio/Checkbox 結構化選項設定，取代純文字資料來源輸入 -->
+                <div id="optionsConfigBox" class="hidden bg-sky-50 border-2 border-sky-300 rounded-xl p-4 space-y-3.5">
+                    <div class="bg-white p-3 rounded-lg border border-sky-200 shadow-xs">
+                        <label class="flex items-center space-x-2 cursor-pointer">
+                            <input type="checkbox" id="modalLastOptionExtraInput" onchange="updateOptionsLivePreview()" class="rounded text-sky-600 focus:ring-sky-500">
+                            <span class="font-bold text-sky-950 text-xs sm:text-sm">最後一個選項額外產生輸入框 (選取最後一項時於旁邊顯示輸入框，供填寫補充說明)</span>
+                        </label>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-sky-200 pb-2.5">
+                        <div>
+                            <span class="font-extrabold text-sky-950 text-sm sm:text-base flex items-center">
+                                <i class="fa-solid fa-list-check mr-2 text-sky-600"></i>
+                                選項清單設定 (Options Definition)
+                            </span>
+                            <p class="text-xs text-sky-800 mt-1">「設為預設」：單選鈕 (Radio) 僅能單選 1 項作為預設值；核取方塊 (Checkbox) 可複選多項預設勾選。</p>
+                        </div>
+                        <button type="button" onclick="addOptionRow()" class="px-3.5 py-1.5 text-xs sm:text-sm font-bold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow-sm whitespace-nowrap self-end sm:self-auto">
+                            <i class="fa-solid fa-plus mr-1"></i> 新增選項 (Option)
+                        </button>
+                    </div>
+                    <div class="border border-sky-200 rounded-lg overflow-x-auto custom-scrollbar bg-white">
+                        <table class="min-w-full text-xs text-left divide-y divide-sky-200">
+                            <thead class="bg-sky-100/70 text-sky-950 font-bold">
+                                <tr>
+                                    <th class="p-2 w-12 text-center">順序</th>
+                                    <th class="p-2 w-20 text-center">設為預設</th>
+                                    <th class="p-2">顯示值</th>
+                                    <th class="p-2">實際值</th>
+                                    <th class="p-2 w-10"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="optionsContainer" class="divide-y divide-sky-100">
+                                <!-- 動態插入選項列 -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <div class="grid grid-cols-2 gap-4" id="standardEventSourceBox">
                     <div>
                         <!-- modify by kentchuang_ai 20260917: 修正 Grid 列點擊觸發函式為 [GridID]_rowClick -->
@@ -2775,12 +2815,28 @@
                         </button>
                     </div>
                 `;
-            } else if (field.type === 'Dropdown' || field.type === 'Radio' || field.type === 'Checkbox') {
+            } else if (field.type === 'Dropdown') {
                 box.className = "space-y-1 block";
                 box.innerHTML = `
                     <div class="bg-sky-50 border border-sky-200 rounded-lg p-2 text-sky-900 text-[11px] leading-relaxed">
                         <i class="fa-solid fa-circle-info text-sky-600 mr-1"></i>
                         <strong>選項清單設定：</strong>請於下方「資料來源 / 預設值」填寫選項，例如：<span class="font-mono font-bold text-sky-800">台北, 新竹, 台中</span> 或 <span class="font-mono font-bold text-sky-800">1:良品, 2:不良品</span>。
+                    </div>
+                `;
+            } else if (field.type === 'Radio' || field.type === 'Checkbox') {
+                // add by kentchuang_ai 20261218: Radio/Checkbox 改引導至選項清單設定 Modal (含設為預設、最後一項額外輸入框)
+                const optsCount = parseFieldOptionsFull(field).length;
+                box.className = "space-y-2 block";
+                box.innerHTML = `
+                    <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 text-sky-900 space-y-2">
+                        <div class="flex items-center justify-between text-xs font-bold">
+                            <span><i class="fa-solid fa-list-check mr-1 text-sky-600"></i> 選項清單設定</span>
+                            <span class="bg-sky-200 text-sky-900 px-1.5 py-0.2 rounded font-bold">${optsCount} 個選項</span>
+                        </div>
+                        ${field.lastOptionExtraInput ? '<div class="text-[11px] bg-white border border-sky-200 rounded px-2 py-1 text-sky-800"><i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i>已啟用「最後一個選項額外產生輸入框」</div>' : ''}
+                        <button type="button" onclick="openEditFieldModalByFieldId('${escapeHtml(field.id)}')" class="w-full py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold rounded transition shadow-sm flex items-center justify-center">
+                            <i class="fa-solid fa-plus-minus mr-1"></i> 維護選項清單設定 (Options)
+                        </button>
                     </div>
                 `;
             } else {
@@ -2816,17 +2872,19 @@
             }
         }
 
-        // 解析元件的選項清單（支援 field.options 陣列或 field.source 文字分割）
-        // add by kentchuang_ai 20260917: 支援 Dropdown, Radio, Checkbox 即時解析選項內容
-        function parseFieldOptions(field) {
+        // 解析元件的選項清單完整資訊（含實際值與是否設為預設），支援 field.options 結構化陣列或 field.source 文字分割
+        // add by kentchuang_ai 20261218: 新增完整版解析函式，供 Radio/Checkbox 選項清單設定與畫布預覽（預設值、最後一項額外輸入框）共用
+        function parseFieldOptionsFull(field) {
             if (!field) return [];
             if (Array.isArray(field.options) && field.options.length > 0) {
                 return field.options.map(opt => {
                     if (typeof opt === 'object' && opt !== null) {
-                        return opt.text || opt.label || opt.name || opt.value || '';
+                        const display = opt.display || opt.text || opt.label || opt.name || opt.value || '';
+                        const value = opt.value || display;
+                        return { display, value, isDefault: !!opt.isDefault };
                     }
-                    return String(opt);
-                }).filter(Boolean);
+                    return { display: String(opt), value: String(opt), isDefault: false };
+                }).filter(o => o.display);
             }
             const src = (field.source || field.defaultValue || '').trim();
             if (!src) return [];
@@ -2835,19 +2893,28 @@
             const result = [];
             for (let item of rawList) {
                 let t = item.trim();
-                if (t) {
-                    // 如果格式是 "代碼:名稱" 或 "1.名稱"，提取名稱，但若只有代碼也保留
-                    if (t.includes(':')) {
-                        const parts = t.split(':');
-                        t = (parts[1] && parts[1].trim()) ? parts[1].trim() : parts[0].trim();
-                    } else if (t.includes('：')) {
-                        const parts = t.split('：');
-                        t = (parts[1] && parts[1].trim()) ? parts[1].trim() : parts[0].trim();
-                    }
-                    result.push(t);
+                if (!t) continue;
+                // 如果格式是 "代碼:名稱"，前段視為實際值、後段視為顯示值；無冒號則顯示值與實際值相同
+                let display = t;
+                let value = t;
+                if (t.includes(':')) {
+                    const parts = t.split(':');
+                    value = parts[0].trim();
+                    display = (parts[1] && parts[1].trim()) ? parts[1].trim() : parts[0].trim();
+                } else if (t.includes('：')) {
+                    const parts = t.split('：');
+                    value = parts[0].trim();
+                    display = (parts[1] && parts[1].trim()) ? parts[1].trim() : parts[0].trim();
                 }
+                result.push({ display, value, isDefault: false });
             }
             return result;
+        }
+
+        // 解析元件的選項清單（僅取顯示值），供 Dropdown 等既有呼叫端沿用
+        // modify by kentchuang_ai 20261218: 改為委派 parseFieldOptionsFull 統一解析邏輯，避免維護兩份相同規則
+        function parseFieldOptions(field) {
+            return parseFieldOptionsFull(field).map(o => o.display);
         }
 
         // 點選畫布上的元件
@@ -3226,16 +3293,23 @@
                                     </div>
                                 `;
                             } else if (field.type === 'Radio') {
-                                // modify by kentchuang_ai 20260917: 動態解析單選選項並即時呈現在畫布上
-                                const opts = parseFieldOptions(field);
+                                // modify by kentchuang_ai 20261218: 改用完整選項資訊渲染預設選取狀態，並支援最後一項額外輸入框
+                                const opts = parseFieldOptionsFull(field);
                                 let radioHtml = '';
                                 if (opts.length > 0) {
-                                    radioHtml = opts.map((opt, idx) => `
-                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
-                                            <i class="${idx === 0 ? 'fa-regular fa-circle-dot text-indigo-600' : 'fa-regular fa-circle text-slate-400'} text-xs"></i>
-                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
+                                    const defaultIdx = opts.findIndex(o => o.isDefault);
+                                    const selIdx = defaultIdx >= 0 ? defaultIdx : 0;
+                                    radioHtml = opts.map((opt, idx) => {
+                                        const isLast = idx === opts.length - 1;
+                                        const extraInputHtml = (isLast && field.lastOptionExtraInput) ? `<input type="text" disabled placeholder="請輸入" class="w-16 h-5 border border-slate-300 rounded px-1 text-[10px] bg-slate-50 ml-1 align-middle">` : '';
+                                        return `
+                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[160px]">
+                                            <i class="${idx === selIdx ? 'fa-regular fa-circle-dot text-indigo-600' : 'fa-regular fa-circle text-slate-400'} text-xs"></i>
+                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt.display)}">${escapeHtml(opt.display)}</span>
+                                            ${extraInputHtml}
                                         </span>
-                                    `).join('');
+                                    `;
+                                    }).join('');
                                 } else {
                                     radioHtml = `
                                         <i class="fa-regular fa-circle-dot text-indigo-600"></i><span class="mr-2">選項一</span>
@@ -3252,16 +3326,23 @@
                                     </div>
                                 `;
                             } else if (field.type === 'Checkbox') {
-                                // modify by kentchuang_ai 20260917: 動態解析核取方塊選項並即時呈現在畫布上
-                                const opts = parseFieldOptions(field);
+                                // modify by kentchuang_ai 20261218: 改用完整選項資訊渲染預設勾選狀態（可複選），並支援最後一項額外輸入框
+                                const opts = parseFieldOptionsFull(field);
                                 let checkHtml = '';
                                 if (opts.length > 0) {
-                                    checkHtml = opts.map((opt, idx) => `
-                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[120px]">
-                                            <i class="${idx === 0 ? 'fa-regular fa-square-check text-indigo-600' : 'fa-regular fa-square text-slate-400'} text-xs"></i>
-                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt)}">${escapeHtml(opt)}</span>
+                                    const hasAnyDefault = opts.some(o => o.isDefault);
+                                    checkHtml = opts.map((opt, idx) => {
+                                        const isLast = idx === opts.length - 1;
+                                        const extraInputHtml = (isLast && field.lastOptionExtraInput) ? `<input type="text" disabled placeholder="請輸入" class="w-16 h-5 border border-slate-300 rounded px-1 text-[10px] bg-slate-50 ml-1 align-middle">` : '';
+                                        const isChecked = hasAnyDefault ? opt.isDefault : idx === 0;
+                                        return `
+                                        <span class="inline-flex items-center space-x-1 mr-2 my-0.5 truncate max-w-[160px]">
+                                            <i class="${isChecked ? 'fa-regular fa-square-check text-indigo-600' : 'fa-regular fa-square text-slate-400'} text-xs"></i>
+                                            <span class="truncate text-xs text-slate-700 font-sans" title="${escapeHtml(opt.display)}">${escapeHtml(opt.display)}</span>
+                                            ${extraInputHtml}
                                         </span>
-                                    `).join('');
+                                    `;
+                                    }).join('');
                                 } else {
                                     checkHtml = `
                                         <i class="fa-regular fa-square-check text-indigo-600"></i><span>啟用勾選</span>
@@ -4392,15 +4473,95 @@
             return cols;
         }
 
+        // 新增選項清單列 (在 Options Config Box 內)
+        // add by kentchuang_ai 20261218: Radio/Checkbox 結構化選項清單設定，支援設為預設與實際值
+        function addOptionRow(display = '', value = '', isDefault = false) {
+            const container = document.getElementById('optionsContainer');
+            const tr = document.createElement('tr');
+            tr.className = "option-row";
+            tr.innerHTML = `
+                <td class="p-2 text-center font-bold text-slate-500 option-row-order"></td>
+                <td class="p-2 text-center"><input type="checkbox" class="option-row-default rounded text-sky-600 focus:ring-sky-500" ${isDefault ? 'checked' : ''} onchange="handleOptionDefaultChange(this)"></td>
+                <td class="p-2"><input type="text" oninput="updateOptionsLivePreview()" class="option-row-display text-xs px-2 py-1.5 border border-slate-300 rounded bg-white w-full" value="${escapeHtml(display)}" placeholder="顯示值，例如：是"></td>
+                <td class="p-2"><input type="text" oninput="updateOptionsLivePreview()" class="option-row-value text-xs font-mono px-2 py-1.5 border border-slate-300 rounded bg-white w-full" value="${escapeHtml(value)}" placeholder="實際值，例如：yes"></td>
+                <td class="p-2 text-center"><button type="button" onclick="removeOptionRow(this)" class="text-slate-400 hover:text-red-600 p-1" title="刪除選項"><i class="fa-solid fa-trash"></i></button></td>
+            `;
+            container.appendChild(tr);
+            renumberOptionRows();
+            updateOptionsLivePreview();
+        }
+
+        // 刪除選項清單列
+        function removeOptionRow(btn) {
+            const container = document.getElementById('optionsContainer');
+            if (container.children.length <= 1) {
+                showToast("選項清單至少必須保留 1 個選項！", 'warning');
+                return;
+            }
+            btn.closest('.option-row').remove();
+            renumberOptionRows();
+            updateOptionsLivePreview();
+        }
+
+        // 重新編排選項清單之「順序」欄位顯示
+        function renumberOptionRows() {
+            document.querySelectorAll('#optionsContainer .option-row').forEach((row, i) => {
+                row.querySelector('.option-row-order').innerText = i + 1;
+            });
+        }
+
+        // 「設為預設」勾選變更：Radio 僅能單選 1 項預設值，Checkbox 可複選
+        function handleOptionDefaultChange(checkbox) {
+            const type = document.getElementById('modalType').value;
+            if (type === 'Radio' && checkbox.checked) {
+                document.querySelectorAll('#optionsContainer .option-row-default').forEach(cb => {
+                    if (cb !== checkbox) cb.checked = false;
+                });
+            }
+            updateOptionsLivePreview();
+        }
+
+        // 收集選項清單設定 (顯示值 / 實際值 / 是否設為預設)
+        function collectOptionRows() {
+            const rows = document.querySelectorAll('#optionsContainer .option-row');
+            const opts = [];
+            rows.forEach(r => {
+                const display = r.querySelector('.option-row-display').value.trim();
+                const value = r.querySelector('.option-row-value').value.trim();
+                const isDefault = r.querySelector('.option-row-default').checked;
+                if (display) {
+                    opts.push({ display, value: value || display, isDefault });
+                }
+            });
+            return opts;
+        }
+
+        // 依選項清單組回「代碼:顯示值」純文字格式，同步寫入「資料來源 / 預設值」欄位作為唯讀預覽
+        function buildOptionsSourceText(opts) {
+            return opts.map(o => (o.value && o.value !== o.display) ? `${o.value}:${o.display}` : o.display).join(', ');
+        }
+
+        // 即時將選項清單設定同步預覽至「資料來源 / 預設值」欄位 (唯讀)
+        function updateOptionsLivePreview() {
+            const type = document.getElementById('modalType').value;
+            if (type !== 'Radio' && type !== 'Checkbox') return;
+            const opts = collectOptionRows();
+            document.getElementById('modalSource').value = buildOptionsSourceText(opts);
+        }
+
         // Modal 中元件類型變換
         function onModalTypeChange() {
             const type = document.getElementById('modalType').value;
             const subTabBox = document.getElementById('subTabConfigBox');
             const gridBox = document.getElementById('gridConfigBox');
+            const optionsBox = document.getElementById('optionsConfigBox');
+            const sourceInput = document.getElementById('modalSource');
 
             if (type === 'SubTab') {
                 subTabBox.classList.remove('hidden');
                 gridBox.classList.add('hidden');
+                optionsBox.classList.add('hidden');
+                sourceInput.readOnly = false;
                 document.getElementById('modalTrigger').value = 'onclick (點擊按鈕/頁籤)';
                 document.getElementById('modalBehavior').placeholder = "例如：切換分頁時觸發 tabDetails_onclick(pTabItemId) 進行子項目資料過濾與連動。";
                 if (document.querySelectorAll('#subTabRowsContainer .subtab-item-card').length === 0) {
@@ -4415,6 +4576,8 @@
             } else if (type === 'Grid') {
                 subTabBox.classList.add('hidden');
                 gridBox.classList.remove('hidden');
+                optionsBox.classList.add('hidden');
+                sourceInput.readOnly = false;
                 // modify by kentchuang_ai 20260917: 修正 Grid 預設觸發時機與 placeholder 為 [GridID]_rowClick(pRow)
                 document.getElementById('modalTrigger').value = '[GridID]_rowClick (表格列點擊)';
                 document.getElementById('modalBehavior').placeholder = "例如：點擊單身任意資料列時觸發 function [GridID]_rowClick(pRow)，系統自動以 pRow 取值並回填。";
@@ -4424,9 +4587,22 @@
                     addGridColumnRow('txtBatchNum', '批號', 'txtBatchNum');
                     addGridColumnRow('txtNum', '數量', 'txtNum');
                 }
+            } else if (type === 'Radio' || type === 'Checkbox') {
+                // add by kentchuang_ai 20261218: Radio/Checkbox 顯示結構化選項清單設定區塊，並將資料來源欄位改為唯讀同步預覽
+                subTabBox.classList.add('hidden');
+                gridBox.classList.add('hidden');
+                optionsBox.classList.remove('hidden');
+                sourceInput.readOnly = true;
+                if (document.querySelectorAll('#optionsContainer .option-row').length === 0) {
+                    addOptionRow('是', 'yes', true);
+                    addOptionRow('否', 'no', false);
+                }
+                updateOptionsLivePreview();
             } else {
                 subTabBox.classList.add('hidden');
                 gridBox.classList.add('hidden');
+                optionsBox.classList.add('hidden');
+                sourceInput.readOnly = false;
             }
             onModalSectionChange();
         }
@@ -4496,6 +4672,8 @@
             document.getElementById('fieldForm').reset();
             document.getElementById('subTabRowsContainer').innerHTML = '';
             document.getElementById('gridColumnsContainer').innerHTML = '';
+            document.getElementById('optionsContainer').innerHTML = '';
+            document.getElementById('modalLastOptionExtraInput').checked = false;
             document.getElementById('modalType').value = 'Text';
 
             updateSectionDropdowns();
@@ -4533,6 +4711,15 @@
             if (item.type === 'Grid' && item.gridColumns && Array.isArray(item.gridColumns)) {
                 item.gridColumns.forEach(c => {
                     addGridColumnRow(c.id, c.caption, c.binding || "");
+                });
+            }
+
+            // add by kentchuang_ai 20261218: 編輯 Radio/Checkbox 時，將既有選項 (結構化 options 或舊版純文字 source) 回填至選項清單設定區塊
+            document.getElementById('optionsContainer').innerHTML = '';
+            document.getElementById('modalLastOptionExtraInput').checked = !!item.lastOptionExtraInput;
+            if (item.type === 'Radio' || item.type === 'Checkbox') {
+                parseFieldOptionsFull(item).forEach(o => {
+                    addOptionRow(o.display, o.value, o.isDefault);
                 });
             }
 
@@ -4616,6 +4803,18 @@
                 gridActions = editIndex >= 0 && gFieldList[editIndex].gridActions ? gFieldList[editIndex].gridActions : ['add', 'edit', 'delete'];
             }
 
+            // add by kentchuang_ai 20261218: 收集 Radio/Checkbox 結構化選項清單與「最後一個選項額外產生輸入框」設定
+            let options = null;
+            let lastOptionExtraInput = false;
+            if (type === 'Radio' || type === 'Checkbox') {
+                options = collectOptionRows();
+                if (options.length === 0) {
+                    showToast("單選鈕 (Radio) / 核取方塊 (Checkbox) 必須至少設定 1 個選項！", 'warning');
+                    return;
+                }
+                lastOptionExtraInput = document.getElementById('modalLastOptionExtraInput').checked;
+            }
+
             const rawId = document.getElementById('modalId').value.trim();
             const autoId = rawId || ("field_" + Date.now().toString().slice(-6));
 
@@ -4649,6 +4848,8 @@
                 subTabs: subTabs,
                 gridColumns: gridColumns,
                 gridActions: gridActions,
+                options: options,
+                lastOptionExtraInput: lastOptionExtraInput,
                 perm: editIndex >= 0 && gFieldList[editIndex].perm ? gFieldList[editIndex].perm : { s1: "編輯", s2: "唯讀", s3: "唯讀", s4: "唯讀", s5: "唯讀", note: "" }
             };
 
@@ -6045,6 +6246,29 @@
                         });
                     } else {
                         md += `| 1 | 尚未定義單身欄位 | - | - | - |\n`;
+                    }
+                    md += `\n`;
+                });
+            }
+
+            // add by kentchuang_ai 20261218: 新增單選鈕/核取方塊選項清單詳細定義章節，記錄顯示值/實際值/預設值與最後一項額外輸入框設定
+            const optionFields = gFieldList.filter(f => f.type === 'Radio' || f.type === 'Checkbox');
+            if (optionFields.length > 0) {
+                md += `\n### 4.2 單選鈕 / 核取方塊選項清單詳細定義 (Options Definition)\n\n`;
+                optionFields.forEach(of => {
+                    md += `#### 元件：**${of.label}** (\`${of.id}\`) - 所屬區塊：${of.section} ｜ 型態：${of.type}\n\n`;
+                    if (of.lastOptionExtraInput) {
+                        md += `> ⚠️ 已啟用「最後一個選項額外產生輸入框」：選取最後一個選項時，需額外顯示一個輸入框供使用者填寫補充說明（建議欄位 ID：\`${of.id}_other\`）。\n\n`;
+                    }
+                    md += `| 順序 | 顯示值 | 實際值 | 是否設為預設 |\n`;
+                    md += `| :---: | :--- | :--- | :---: |\n`;
+                    const opts = parseFieldOptionsFull(of);
+                    if (opts.length > 0) {
+                        opts.forEach((o, oIdx) => {
+                            md += `| ${oIdx+1} | **${o.display}** | \`${o.value}\` | ${o.isDefault ? '✓' : '-'} |\n`;
+                        });
+                    } else {
+                        md += `| 1 | 尚未定義選項 | - | - |\n`;
                     }
                     md += `\n`;
                 });
